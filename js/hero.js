@@ -22,7 +22,7 @@ const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0x050914, 0.012);
 
 const camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 0.1, 140);
-camera.position.set(0, 0.06, 6.85);
+camera.position.set(0, 0, 6.85);
 
 const loader = new THREE.TextureLoader();
 const maxAniso = () => Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -53,8 +53,11 @@ window.addEventListener("pointermove", (e) => {
 });
 
 const EARTH_R = 1.32;
-// Upper-right side key: leaves a readable terminator instead of a fully lit toy ball.
-const SUN_DIR = new THREE.Vector3(0.86, 0.34, 0.38).normalize();
+// Gentle front-3/4 key so each globe keeps a full circular silhouette.
+const SUN_DIR = new THREE.Vector3(0.34, 0.22, 0.91).normalize();
+// Warm upper-right sky glow stays in the corner, independent of the planet key.
+const SKY_SUN = new THREE.Vector3(0.78, 0.36, 0.28).normalize();
+const FILL_DIR = new THREE.Vector3(-0.58, 0.16, 0.80).normalize();
 
 function makeStarfield() {
   const count = 3200;
@@ -117,7 +120,7 @@ function makeBackground() {
     side: THREE.BackSide,
     depthWrite: false,
     uniforms: {
-      uSun: { value: SUN_DIR.clone() },
+      uSun: { value: SKY_SUN.clone() },
     },
     vertexShader: `
       varying vec3 vDir;
@@ -169,7 +172,7 @@ function makeSunSprite() {
     opacity: 0.78,
   });
   const sprite = new THREE.Sprite(mat);
-  sprite.position.copy(SUN_DIR).multiplyScalar(22);
+  sprite.position.copy(SKY_SUN).multiplyScalar(22);
   sprite.scale.set(9.2, 9.2, 1);
   return sprite;
 }
@@ -178,12 +181,12 @@ function earthMaterial(maps, rim) {
   return new THREE.ShaderMaterial({
     uniforms: {
       uMap: { value: maps.map },
-      uNight: { value: maps.night },
       uClouds: { value: maps.clouds },
       uBump: { value: maps.bump },
       uSpec: { value: maps.spec },
       uNormal: { value: maps.normal },
       uSun: { value: SUN_DIR.clone() },
+      uFill: { value: FILL_DIR.clone() },
       uRim: { value: new THREE.Color(rim) },
       uTime: { value: 0 },
       uCloudShift: { value: maps.cloudShift || 0 },
@@ -210,12 +213,12 @@ function earthMaterial(maps, rim) {
     `,
     fragmentShader: `
       uniform sampler2D uMap;
-      uniform sampler2D uNight;
       uniform sampler2D uClouds;
       uniform sampler2D uBump;
       uniform sampler2D uSpec;
       uniform sampler2D uNormal;
       uniform vec3 uSun;
+      uniform vec3 uFill;
       uniform vec3 uRim;
       uniform float uTime;
       uniform float uCloudShift;
@@ -241,33 +244,35 @@ function earthMaterial(maps, rim) {
 
         vec3 viewDir = normalize(cameraPosition - vWorld);
         vec3 sun = normalize(uSun);
+        vec3 fillDir = normalize(uFill);
         float ndl = dot(n, sun);
-        float day = smoothstep(-0.04, 0.14, ndl);
-        float twilight = smoothstep(-0.12, -0.01, ndl) * (1.0 - smoothstep(0.0, 0.10, ndl));
-        float wrap = clamp(ndl * 0.5 + 0.5, 0.0, 1.0);
+        float ndf = dot(n, fillDir);
+        float ndv = max(dot(normalize(vNormal), viewDir), 0.0);
+
+        // Soft wrap + fill: continents stay readable across the whole globe.
+        float key = pow(clamp(ndl * 0.36 + 0.64, 0.0, 1.0), 1.06);
+        float fill = clamp(ndf * 0.40 + 0.60, 0.0, 1.0);
+        float hemi = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+        float shade = clamp(0.50 + key * 0.38 + fill * 0.16 + hemi * 0.05, 0.56, 1.08);
+        float form = mix(0.82, 1.0, pow(ndv, 0.40));
 
         float specMask = texture2D(uSpec, vUv).r * (1.0 - cloud * 0.85);
         vec3 halfV = normalize(sun + viewDir);
-        float spec = pow(max(dot(n, halfV), 0.0), mix(80.0, 420.0, specMask));
-        spec *= specMask * smoothstep(0.04, 0.32, ndl);
+        float spec = pow(max(dot(n, halfV), 0.0), mix(90.0, 380.0, specMask));
+        spec *= specMask * smoothstep(-0.08, 0.38, ndl);
 
         float bump = texture2D(uBump, vUv).r;
-        vec3 nightLights = texture2D(uNight, vUv).rgb;
-        float night = 1.0 - smoothstep(-0.12, 0.18, ndl);
 
-        vec3 litClouds = cloudCol * (0.08 + 0.92 * day);
+        vec3 litClouds = cloudCol * shade;
         vec3 surface = mix(albedo, litClouds, cloud * 0.80);
 
-        vec3 color = surface * (0.018 + 0.982 * day);
-        color += surface * wrap * 0.045 * day;
-        color += vec3(0.38, 0.56, 0.88) * twilight * 0.07;
-        color += vec3(0.95, 0.58, 0.30) * twilight * twilight * 0.05;
-        color += nightLights * night * 1.55;
-        color += vec3(1.0, 0.97, 0.88) * spec * 0.52;
+        vec3 color = surface * shade * form;
+        color += surface * 0.035;
+        color += vec3(1.0, 0.97, 0.88) * spec * 0.46;
         color *= 0.975 + bump * 0.06;
 
-        float fres = pow(1.0 - max(dot(normalize(vNormal), viewDir), 0.0), 7.4);
-        color += uRim * fres * day * 0.20;
+        float fres = pow(1.0 - ndv, 7.4);
+        color += uRim * fres * 0.16;
 
         gl_FragColor = vec4(color, 1.0);
         #include <tonemapping_fragment>
@@ -307,8 +312,8 @@ function atmosphereMaterial(color) {
         vec3 viewDir = normalize(cameraPosition - vWorld);
         float ndv = max(dot(n, viewDir), 0.0);
         float limb = pow(1.0 - ndv, 10.5);
-        float day = smoothstep(-0.08, 0.34, dot(n, normalize(uSun)));
-        float alpha = clamp(limb, 0.0, 1.0) * day * 0.30;
+        float day = smoothstep(-0.42, 0.48, dot(n, normalize(uSun)));
+        float alpha = clamp(limb, 0.0, 1.0) * (0.48 + 0.52 * day) * 0.28;
         gl_FragColor = vec4(uColor, alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -472,11 +477,10 @@ function sceneTime() {
 }
 
 async function boot() {
-  const [classic, sepia, teal, night, bump, spec, normal, clouds, font] = await Promise.all([
+  const [classic, sepia, teal, bump, spec, normal, clouds, font] = await Promise.all([
     loadTex("./assets/earth/classic.jpg"),
     loadTex("./assets/earth/sepia.jpg"),
     loadTex("./assets/earth/teal.jpg"),
-    loadTex("./assets/earth/night.jpg"),
     loadTex("./assets/earth/bump.jpg", false),
     loadTex("./assets/earth/specular.jpg", false),
     loadTex("./assets/earth/normal.jpg", false),
@@ -495,13 +499,13 @@ async function boot() {
   scene.add(stars);
   scene.add(makeSunSprite());
 
-  const hemi = new THREE.HemisphereLight(0xb7c6de, 0x1a120c, 0.28);
+  const hemi = new THREE.HemisphereLight(0xc5d4ea, 0x2c261e, 0.64);
   scene.add(hemi);
-  const key = new THREE.DirectionalLight(0xffe0b0, 3.15);
+  const key = new THREE.DirectionalLight(0xffe6c4, 2.25);
   key.position.copy(SUN_DIR).multiplyScalar(10);
   scene.add(key);
-  const fill = new THREE.DirectionalLight(0x7ea0c4, 0.28);
-  fill.position.set(-5.2, -0.6, 2.4);
+  const fill = new THREE.DirectionalLight(0xb7cce4, 0.92);
+  fill.position.copy(FILL_DIR).multiplyScalar(8);
   scene.add(fill);
   const rim = new THREE.DirectionalLight(0xffc98a, 1.15);
   rim.position.set(3.4, 1.8, -2.2);
@@ -516,7 +520,7 @@ async function boot() {
   logoRim.position.set(-0.4, 2.2, -1.6);
   scene.add(logoRim);
 
-  const shared = { night, bump, spec, normal, clouds };
+  const shared = { bump, spec, normal, clouds };
   const earthClassic = makeEarth(
     { ...shared, map: classic, cloudShift: 0.0 },
     0xb9d4ee,
@@ -544,8 +548,8 @@ async function boot() {
   const startSepia = new THREE.Vector3(0, 0, -2.9);
   const startTeal = new THREE.Vector3(0, 0, -5.8);
   const endClassic = new THREE.Vector3(0.0, 0.0, 0.16);
-  const endSepia = new THREE.Vector3(-1.82, 0.10, -0.86);
-  const endTeal = new THREE.Vector3(1.82, -0.10, -0.86);
+  const endSepia = new THREE.Vector3(-1.82, 0.0, -0.86);
+  const endTeal = new THREE.Vector3(1.82, 0.0, -0.86);
 
   function applyFrame(t) {
     const reveal = easeInOutQuint(clamp01((t - 1.25) / 5.45));
@@ -556,6 +560,9 @@ async function boot() {
     earthClassic.position.lerpVectors(startClassic, endClassic, reveal);
     earthSepia.position.lerpVectors(startSepia, endSepia, reveal);
     earthTeal.position.lerpVectors(startTeal, endTeal, reveal);
+    earthClassic.position.y = 0;
+    earthSepia.position.y = 0;
+    earthTeal.position.y = 0;
 
     const rearVisible = reveal > 0.015;
     earthSepia.visible = rearVisible;
@@ -563,14 +570,12 @@ async function boot() {
     earthSepia.userData.atmos.visible = reveal > 0.18;
     earthTeal.userData.atmos.visible = reveal > 0.18;
 
-    const orbit = reveal * (1 - settle) * 0.36 + Math.sin(drift * 0.1) * 0.016;
     const camZ = lerp(6.15, 7.42, easeOutQuint(reveal));
-    const floatY = Math.sin(drift * 0.15) * 0.016 + Math.sin(drift * 0.065) * 0.009;
-    const camY = lerp(0.03, 0.07, reveal) * (1 - settle * 0.4) + floatY;
+    const driftX = Math.sin(drift * 0.1) * 0.028;
     camera.position.set(
-      Math.sin(orbit) * camZ + pointer.x * 0.14,
-      camY + pointer.y * -0.07,
-      Math.cos(orbit) * camZ
+      driftX + pointer.x * 0.12,
+      pointer.y * -0.04,
+      camZ
     );
     camera.lookAt(0, 0.0, lerp(0, -0.2, reveal) * (1 - settle * 0.6));
 
