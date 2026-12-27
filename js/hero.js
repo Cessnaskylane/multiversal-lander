@@ -14,9 +14,15 @@ const LETTERS = [
   { src: "./assets/mockup02/letter-l2.png", x: 847, y: 470, w: 21, h: 30 },
 ];
 
+// The opening is still pulling back at 6.8s, and the center planet covers the
+// mockup title band until about 7.6s. Start the letters once that band is clear.
+const LETTER_START = 7.6;
+const LETTER_STAGGER = 0.07;
+const LETTER_DUR = 0.32;
+
 const stage = document.getElementById("stage");
-const field = document.getElementById("field");
-const center = document.getElementById("center");
+const video = document.getElementById("opening");
+const fallback = document.getElementById("fallback");
 
 const letterEls = LETTERS.map((letter) => {
   const img = document.createElement("img");
@@ -34,91 +40,118 @@ const letterEls = LETTERS.map((letter) => {
 function clamp01(t) {
   return Math.max(0, Math.min(1, t));
 }
-function easeInOutQuint(t) {
-  t = clamp01(t);
-  return t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
-}
 function easeInOutCubic(t) {
   t = clamp01(t);
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
-const BLACK_BEAT = 0.45;
-const CENTER_START = BLACK_BEAT;
-const CENTER_DUR = 2.1;
-const CENTER_END = CENTER_START + CENTER_DUR;
-const HOLD = 0.4;
-const FIELD_START = CENTER_END + HOLD;
-const FIELD_DUR = 1.8;
-const FIELD_END = FIELD_START + FIELD_DUR;
-const LETTER_START = FIELD_END + 0.28;
-const LETTER_STAGGER = 0.07;
-const LETTER_DUR = 0.32;
-const SETTLED = LETTER_START + LETTER_STAGGER * (LETTERS.length - 1) + LETTER_DUR;
-
 const state = {
-  time: 0,
-  forcedTime: null,
-  paused: false,
-  last: performance.now(),
+  fallback: false,
+  ended: false,
 };
 
-function sceneTime() {
-  return state.forcedTime == null ? state.time : state.forcedTime;
-}
-
-function applyFrame(t) {
-  const centerFade = easeInOutQuint(clamp01((t - CENTER_START) / CENTER_DUR));
-  const fieldFade = easeInOutQuint(clamp01((t - FIELD_START) / FIELD_DUR));
-  center.style.opacity = String(centerFade);
-  center.style.transform = "none";
-  field.style.opacity = String(fieldFade);
-  field.style.transform = "none";
-
+function applyLetters(time) {
   letterEls.forEach((el, i) => {
     const start = LETTER_START + i * LETTER_STAGGER;
-    const fade = easeInOutCubic(clamp01((t - start) / LETTER_DUR));
+    const fade = state.ended ? 1 : easeInOutCubic(clamp01((time - start) / LETTER_DUR));
     el.style.opacity = String(fade);
     el.style.transform = "none";
   });
 }
 
-function tick(now) {
-  const dt = Math.min(0.05, (now - state.last) / 1000);
-  state.last = now;
-  if (!state.paused && state.forcedTime == null) state.time += dt;
-  applyFrame(sceneTime());
+function currentTitleTime() {
+  if (state.fallback || state.ended) return Math.max(video.duration || 10, LETTER_START + 2);
+  return video.currentTime || 0;
+}
+
+function tick() {
+  applyLetters(currentTitleTime());
   requestAnimationFrame(tick);
 }
 
+function showFallback() {
+  if (state.fallback) return;
+  state.fallback = true;
+  state.ended = true;
+  video.classList.remove("ready");
+  video.style.display = "none";
+  fallback.classList.add("show");
+  applyLetters(10);
+}
+
+function markReady() {
+  if (state.fallback) return;
+  video.classList.add("ready");
+}
+
+async function playOpening() {
+  if (state.fallback) return;
+  try {
+    video.muted = true;
+    await video.play();
+    markReady();
+  } catch (err) {
+    showFallback();
+  }
+}
+
+async function replay() {
+  if (state.fallback) {
+    state.ended = true;
+    applyLetters(10);
+    return;
+  }
+  state.ended = false;
+  applyLetters(0);
+  try {
+    video.currentTime = 0;
+    await video.play();
+    markReady();
+  } catch (err) {
+    showFallback();
+  }
+}
+
+video.addEventListener("playing", markReady);
+video.addEventListener("loadeddata", markReady);
+video.addEventListener("ended", () => {
+  state.ended = true;
+  applyLetters(video.duration || 10);
+});
+video.addEventListener("error", showFallback);
+video.querySelector("source").addEventListener("error", showFallback);
+
+stage.addEventListener("click", () => {
+  replay();
+});
+window.addEventListener("keydown", (event) => {
+  if (event.code === "Space" || event.key === "r" || event.key === "R") {
+    event.preventDefault();
+    replay();
+  }
+});
+
 const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-if (reduced) state.forcedTime = SETTLED + 0.2;
+if (reduced) {
+  video.autoplay = false;
+  video.addEventListener("loadedmetadata", () => {
+    video.currentTime = Math.max(0, (video.duration || 10) - 0.05);
+    state.ended = true;
+    markReady();
+    applyLetters(10);
+  }, { once: true });
+} else {
+  playOpening();
+}
 
 window.multiversalHero = {
   ready: true,
-  setTime(t) {
-    state.forcedTime = t;
-    applyFrame(t);
-  },
-  play() {
-    state.forcedTime = null;
-    state.paused = false;
-    state.last = performance.now();
-  },
-  pause() {
-    state.paused = true;
-  },
+  replay,
   getTime() {
-    return sceneTime();
+    return currentTitleTime();
   },
-  settledAt: SETTLED,
-  marks: {
-    black: BLACK_BEAT * 0.5,
-    middle: CENTER_END + HOLD * 0.5,
-    planets: LETTER_START + LETTER_STAGGER * 4,
-    settled: SETTLED + 0.2,
-  },
+  letterStart: LETTER_START,
 };
 
-applyFrame(sceneTime());
+applyLetters(0);
 requestAnimationFrame(tick);
