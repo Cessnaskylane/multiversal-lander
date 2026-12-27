@@ -377,27 +377,43 @@ function buildLogo(font) {
       frontZ + (Math.cos(theta) - 1) * wrapR
     );
     mesh.position.copy(mesh.userData.base);
-    mesh.rotation.y = theta;
+    // Follow the equatorial arc, but keep each letter facing the camera.
+    mesh.rotation.y = theta * 0.42;
+    mesh.rotation.x = 0;
+    mesh.rotation.z = 0;
     group.add(mesh);
     letters.push(mesh);
     cursor += advances[i];
   }
-  group.rotation.z = THREE.MathUtils.degToRad(-11);
-  group.rotation.x = THREE.MathUtils.degToRad(6);
+  group.rotation.set(0, 0, 0);
+  group.position.set(0, 0, 0);
   group.userData.letters = letters;
+  group.userData.gold = gold;
   return group;
 }
 
-function easeInOut(t) {
-  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-}
 function clamp01(t) {
   return Math.max(0, Math.min(1, t));
 }
 function lerp(a, b, t) {
   return a + (b - a) * t;
 }
-
+function easeOutQuint(t) {
+  t = clamp01(t);
+  return 1 - Math.pow(1 - t, 5);
+}
+function easeOutExpo(t) {
+  t = clamp01(t);
+  return t === 1 ? 1 : 1 - Math.pow(2, -10 * t);
+}
+function easeInOutQuint(t) {
+  t = clamp01(t);
+  return t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
+}
+function smootherstep(t) {
+  t = clamp01(t);
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
 const state = {
   ready: false,
   paused: false,
@@ -482,64 +498,70 @@ async function boot() {
   const startClassic = new THREE.Vector3(0, 0, 0);
   const startSepia = new THREE.Vector3(0, 0, -2.85);
   const startTeal = new THREE.Vector3(0, 0, -5.7);
-  const endClassic = new THREE.Vector3(0.0, -0.02, 0.22);
-  const endSepia = new THREE.Vector3(-1.78, 0.18, -0.78);
-  const endTeal = new THREE.Vector3(1.82, -0.14, -0.96);
+  const endClassic = new THREE.Vector3(0.0, 0.0, 0.18);
+  const endSepia = new THREE.Vector3(-1.78, 0.12, -0.82);
+  const endTeal = new THREE.Vector3(1.78, -0.12, -0.82);
 
   function applyFrame(t) {
-    const reveal = easeInOut(clamp01((t - 1.15) / 5.1));
-    const logoT = easeInOut(clamp01((t - 4.35) / 2.35));
-    const drift = Math.max(0, t - 6.8);
+    const reveal = easeInOutQuint(clamp01((t - 1.35) / 5.35));
+    const settle = easeOutQuint(clamp01((t - 5.55) / 2.15));
+    const logoT = easeOutExpo(clamp01((t - 4.15) / 2.55));
+    const drift = Math.max(0, t - 7.55);
 
     earthClassic.position.lerpVectors(startClassic, endClassic, reveal);
     earthSepia.position.lerpVectors(startSepia, endSepia, reveal);
     earthTeal.position.lerpVectors(startTeal, endTeal, reveal);
 
-    const rearVisible = reveal > 0.02;
+    const rearVisible = reveal > 0.015;
     earthSepia.visible = rearVisible;
     earthTeal.visible = rearVisible;
-    earthSepia.userData.atmos.visible = reveal > 0.18;
-    earthTeal.userData.atmos.visible = reveal > 0.18;
+    earthSepia.userData.atmos.visible = reveal > 0.16;
+    earthTeal.userData.atmos.visible = reveal > 0.16;
 
-    const orbit = reveal * 0.38 + Math.sin(drift * 0.12) * 0.04;
-    const camZ = lerp(6.35, 7.42, reveal);
-    const camY = lerp(0.05, 0.14, reveal) + Math.sin(drift * 0.18) * 0.03;
+    const orbit = reveal * (1 - settle) * 0.34 + Math.sin(drift * 0.11) * 0.018;
+    const camZ = lerp(6.35, 7.38, reveal);
+    const floatY = Math.sin(drift * 0.16) * 0.018 + Math.sin(drift * 0.07) * 0.01;
+    const camY = lerp(0.04, 0.08, reveal) * (1 - settle * 0.35) + floatY;
     camera.position.set(
-      Math.sin(orbit) * camZ + pointer.x * 0.2,
-      camY + pointer.y * -0.1,
+      Math.sin(orbit) * camZ + pointer.x * 0.16,
+      camY + pointer.y * -0.08,
       Math.cos(orbit) * camZ
     );
-    camera.lookAt(0, 0.0, lerp(0, -0.28, reveal));
+    camera.lookAt(0, 0.0, lerp(0, -0.22, reveal) * (1 - settle * 0.55));
 
     const spinT = t;
-    earthClassic.userData.mesh.rotation.y = 0.55 + spinT * 0.055;
-    earthSepia.userData.mesh.rotation.y = 2.1 + spinT * 0.048;
-    earthTeal.userData.mesh.rotation.y = 3.6 + spinT * 0.05;
-    earthClassic.userData.cloudMesh.rotation.y = spinT * 0.07;
-    earthSepia.userData.cloudMesh.rotation.y = 0.4 + spinT * 0.062;
-    earthTeal.userData.cloudMesh.rotation.y = 0.8 + spinT * 0.066;
+    earthClassic.userData.mesh.rotation.y = 0.55 + spinT * 0.048;
+    earthSepia.userData.mesh.rotation.y = 2.1 + spinT * 0.042;
+    earthTeal.userData.mesh.rotation.y = 3.6 + spinT * 0.044;
+    earthClassic.userData.cloudMesh.rotation.y = spinT * 0.062;
+    earthSepia.userData.cloudMesh.rotation.y = 0.4 + spinT * 0.055;
+    earthTeal.userData.cloudMesh.rotation.y = 0.8 + spinT * 0.058;
     earthClassic.userData.mat.uniforms.uTime.value = spinT;
     earthSepia.userData.mat.uniforms.uTime.value = spinT;
     earthTeal.userData.mat.uniforms.uTime.value = spinT;
     stars.material.uniforms.uTime.value = spinT;
 
-    logo.userData.letters.forEach((mesh, i) => {
-      const local = easeInOut(clamp01((logoT - i * 0.035) / 0.72));
+    const sweep = smootherstep(logoT);
+    logo.rotation.set(0, lerp(0.28, 0, sweep), 0);
+    logo.position.set(0, 0, lerp(-0.55, 0, sweep));
+    logo.scale.setScalar(lerp(0.965, 1, sweep));
+    logo.userData.letters.forEach((mesh) => {
       const base = mesh.userData.base;
       const theta = mesh.userData.theta;
       mesh.position.set(
-        lerp(base.x * 1.22, base.x, local),
-        lerp(-0.72, base.y, local),
-        lerp(base.z - 0.95, base.z, local)
+        lerp(base.x * 1.08, base.x, sweep),
+        0,
+        lerp(base.z - 0.28, base.z, sweep)
       );
-      mesh.rotation.y = lerp(theta + 0.55, theta, local);
-      mesh.rotation.x = lerp(0.35, 0, local);
-      mesh.scale.setScalar(lerp(0.82, 1, local));
-      mesh.visible = local > 0.01;
+      mesh.rotation.set(0, lerp(theta * 0.42 + 0.12, theta * 0.42, sweep), 0);
+      mesh.scale.setScalar(1);
+      mesh.visible = true;
     });
-    logo.visible = logoT > 0.01;
-    flare.material.opacity = logoT * (0.58 + 0.12 * Math.sin(t * 2.2));
-    flare.position.set(0.04, -0.06, 1.96);
+    logo.visible = logoT > 0.004;
+    logo.userData.gold.transparent = logoT < 0.999;
+    logo.userData.gold.opacity = easeOutQuint(logoT);
+    flare.material.opacity = easeOutQuint(logoT) * (0.42 + 0.08 * Math.sin(t * 1.6));
+    flare.position.set(0, 0, 1.96);
   }
 
   function resize() {
@@ -552,7 +574,7 @@ async function boot() {
   window.addEventListener("resize", resize);
 
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (reduced) state.forcedTime = 8.2;
+  if (reduced) state.forcedTime = 8.6;
 
   state.ready = true;
   window.multiversalHero = {
