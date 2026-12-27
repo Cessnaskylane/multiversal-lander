@@ -34,14 +34,27 @@ const letterEls = LETTERS.map((letter) => {
 function clamp01(t) {
   return Math.max(0, Math.min(1, t));
 }
-function easeOutQuint(t) {
+function easeInOutQuint(t) {
   t = clamp01(t);
-  return 1 - Math.pow(1 - t, 5);
+  return t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
 }
-function easeOutCubic(t) {
+function easeInOutCubic(t) {
   t = clamp01(t);
-  return 1 - Math.pow(1 - t, 3);
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
+
+const BLACK_BEAT = 0.45;
+const CENTER_START = BLACK_BEAT;
+const CENTER_DUR = 2.1;
+const CENTER_END = CENTER_START + CENTER_DUR;
+const HOLD = 0.4;
+const FIELD_START = CENTER_END + HOLD;
+const FIELD_DUR = 1.8;
+const FIELD_END = FIELD_START + FIELD_DUR;
+const LETTER_START = FIELD_END + 0.28;
+const LETTER_STAGGER = 0.07;
+const LETTER_DUR = 0.32;
+const SETTLED = LETTER_START + LETTER_STAGGER * (LETTERS.length - 1) + LETTER_DUR;
 
 const state = {
   time: 0,
@@ -55,15 +68,18 @@ function sceneTime() {
 }
 
 function applyFrame(t) {
-  const centerFade = easeOutQuint(clamp01(t / 1.0));
-  const fieldFade = easeOutQuint(clamp01((t - 0.9) / 0.8));
+  const centerFade = easeInOutQuint(clamp01((t - CENTER_START) / CENTER_DUR));
+  const fieldFade = easeInOutQuint(clamp01((t - FIELD_START) / FIELD_DUR));
   center.style.opacity = String(centerFade);
+  center.style.transform = "none";
   field.style.opacity = String(fieldFade);
+  field.style.transform = "none";
 
   letterEls.forEach((el, i) => {
-    const start = 1.6 + i * 0.07;
-    const fade = easeOutCubic(clamp01((t - start) / 0.28));
+    const start = LETTER_START + i * LETTER_STAGGER;
+    const fade = easeInOutCubic(clamp01((t - start) / LETTER_DUR));
     el.style.opacity = String(fade);
+    el.style.transform = "none";
   });
 }
 
@@ -76,7 +92,7 @@ function tick(now) {
 }
 
 const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-if (reduced) state.forcedTime = 3.2;
+if (reduced) state.forcedTime = SETTLED + 0.2;
 
 window.multiversalHero = {
   ready: true,
@@ -94,6 +110,13 @@ window.multiversalHero = {
   },
   getTime() {
     return sceneTime();
+  },
+  settledAt: SETTLED,
+  marks: {
+    black: BLACK_BEAT * 0.5,
+    middle: CENTER_END + HOLD * 0.5,
+    planets: LETTER_START + LETTER_STAGGER * 4,
+    settled: SETTLED + 0.2,
   },
 };
 
